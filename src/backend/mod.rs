@@ -3,15 +3,44 @@
 // TODO: improve feature selection (make sure that there is always exactly one implementation, or enable dynamic backend selection)
 // TODO: allow to disable build dependency on ALSA
 
-#[cfg(all(target_os = "windows", not(feature = "winrt")))]
+#[cfg(all(target_os = "windows", feature = "winmidi2", feature = "winrt"))]
+compile_error!(
+    "The `winmidi2` and `winrt` features cannot be used together. Pick one Windows backend."
+);
+
+#[cfg(all(
+    target_os = "windows",
+    feature = "winmidi2",
+    not(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "arm64ec"
+    ))
+))]
+compile_error!("The `winmidi2` feature needs a 64-bit target (x86_64, aarch64 or arm64ec). The Windows MIDI Services API is only available to 64-bit apps.");
+
+#[cfg(all(
+    target_os = "windows",
+    not(feature = "winrt"),
+    not(feature = "winmidi2")
+))]
 mod winmm;
-#[cfg(all(target_os = "windows", not(feature = "winrt")))]
+#[cfg(all(
+    target_os = "windows",
+    not(feature = "winrt"),
+    not(feature = "winmidi2")
+))]
 pub use self::winmm::*;
 
-#[cfg(all(target_os = "windows", feature = "winrt"))]
+#[cfg(all(target_os = "windows", feature = "winrt", not(feature = "winmidi2")))]
 mod winrt;
-#[cfg(all(target_os = "windows", feature = "winrt"))]
+#[cfg(all(target_os = "windows", feature = "winrt", not(feature = "winmidi2")))]
 pub use self::winrt::*;
+
+#[cfg(all(target_os = "windows", feature = "winmidi2", not(feature = "winrt")))]
+mod winmidi2;
+#[cfg(all(target_os = "windows", feature = "winmidi2", not(feature = "winrt")))]
+pub use self::winmidi2::*;
 
 #[cfg(all(target_os = "macos", not(feature = "jack")))]
 mod coremidi;
@@ -37,3 +66,8 @@ pub use self::jack::*;
 mod webmidi;
 #[cfg(target_arch = "wasm32")]
 pub use self::webmidi::*;
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use self::android::*;

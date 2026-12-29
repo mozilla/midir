@@ -1,5 +1,4 @@
 use std::ffi::{CStr, CString};
-use std::io::{stderr, Write};
 use std::mem;
 use std::thread::{Builder, JoinHandle};
 
@@ -7,6 +6,8 @@ use crate::{errors, Ignore, MidiMessage};
 
 use alsa::seq::{Addr, EventType, PortCap, PortInfo, PortSubscribe, PortType, QueueTempo};
 use alsa::{Direction, Seq};
+
+use log::{debug, error, log_enabled, Level};
 
 use errors::*;
 
@@ -104,7 +105,7 @@ mod helpers {
         pub fn new(buffer_size: u32) -> EventEncoder {
             EventEncoder {
                 ev: MidiEvent::new(buffer_size).unwrap(),
-                buffer_size: buffer_size,
+                buffer_size,
             }
         }
 
@@ -156,11 +157,13 @@ pub struct MidiInputConnection<T: 'static> {
     trigger_send_fd: Option<PipeFd>,
 }
 
+type CallbackFn<T> = dyn FnMut(u64, &[u8], &mut T) + Send;
+
 struct HandlerData<T: 'static> {
     ignore_flags: Ignore,
     seq: Seq,
     trigger_rcv_fd: Option<PipeFd>,
-    callback: Box<dyn FnMut(u64, &[u8], &mut T) + Send>,
+    callback: Box<CallbackFn<T>>,
     queue_id: i32, // an input queue is needed to get timestamped events
 }
 
@@ -175,7 +178,9 @@ impl PipeFd {
 
 impl Drop for PipeFd {
     fn drop(&mut self) {
-        unsafe { libc::close(self.0); }
+        unsafe {
+            libc::close(self.0);
+        }
     }
 }
 
@@ -227,9 +232,7 @@ impl MidiInput {
         let mut queue_id = 0;
         // Create the input queue
         if !cfg!(feature = "avoid_timestamping") {
-            queue_id = seq
-                .alloc_named_queue(unsafe { CStr::from_bytes_with_nul_unchecked(b"midir queue\0") })
-                .unwrap();
+            queue_id = seq.alloc_named_queue(c"midir queue").unwrap();
             // Set arbitrary tempo (mm=100) and resolution (240)
             let qtempo = QueueTempo::empty().unwrap();
             qtempo.set_tempo(600_000);
@@ -268,7 +271,7 @@ impl MidiInput {
         }
 
         pinfo.set_name(port_name);
-        match self.seq.as_mut().unwrap().create_port(&mut pinfo) {
+        match self.seq.as_mut().unwrap().create_port(&pinfo) {
             Ok(_) => Ok(pinfo.get_port()),
             Err(_) => Err(()),
         }
@@ -353,7 +356,7 @@ impl MidiInput {
             seq: self.seq.take().unwrap(),
             trigger_rcv_fd: Some(trigger_fds.0),
             callback: Box::new(callback),
-            queue_id: queue_id,
+            queue_id,
         };
 
         let threadbuilder = Builder::new();
@@ -377,7 +380,7 @@ impl MidiInput {
         Ok(MidiInputConnection {
             subscription: Some(subscription),
             thread: Some(thread),
-            vport: vport,
+            vport,
             trigger_send_fd: Some(trigger_fds.1),
         })
     }
@@ -432,7 +435,7 @@ impl MidiInput {
             seq: self.seq.take().unwrap(),
             trigger_rcv_fd: Some(trigger_fds.0),
             callback: Box::new(callback),
-            queue_id: queue_id,
+            queue_id,
         };
 
         let threadbuilder = Builder::new();
@@ -454,7 +457,7 @@ impl MidiInput {
         Ok(MidiInputConnection {
             subscription: None,
             thread: Some(thread),
-            vport: vport,
+            vport,
             trigger_send_fd: Some(trigger_fds.1),
         })
     }
@@ -478,7 +481,10 @@ impl<T> MidiInputConnection<T> {
         // Request the thread to stop.
         let _res = unsafe {
             libc::write(
-                self.trigger_send_fd.as_ref().expect("send_fd already taken").get(),
+                self.trigger_send_fd
+                    .as_ref()
+                    .expect("send_fd already taken")
+                    .get(),
                 &false as *const bool as *const _,
                 mem::size_of::<bool>() as libc::size_t,
             )
@@ -644,7 +650,7 @@ impl MidiOutput {
 
         Ok(MidiOutputConnection {
             seq: self.seq.take(),
-            vport: vport,
+            vport,
             coder: helpers::EventEncoder::new(INITIAL_CODER_BUFFER_SIZE as u32),
             subscription: Some(sub),
         })
@@ -680,7 +686,7 @@ impl MidiOutput {
 
         Ok(MidiOutputConnection {
             seq: self.seq.take(),
-            vport: vport,
+            vport,
             coder: helpers::EventEncoder::new(INITIAL_CODER_BUFFER_SIZE as u32),
             subscription: None,
         })
@@ -698,12 +704,12 @@ impl MidiOutputConnection {
 
     pub fn send(&mut self, message: &[u8]) -> Result<(), SendError> {
         let nbytes = message.len();
-        assert!(nbytes <= u32::max_value() as usize);
+        assert!(nbytes <= u32::MAX as usize);
 
-        if nbytes > self.coder.get_buffer_size() as usize {
-            if self.coder.resize_buffer(nbytes as u32).is_err() {
-                return Err(SendError::Other("could not resize ALSA encoding buffer"));
-            }
+        if nbytes > self.coder.get_buffer_size() as usize
+            && self.coder.resize_buffer(nbytes as u32).is_err()
+        {
+            return Err(SendError::Other("could not resize ALSA encoding buffer"));
         }
 
         let mut ev = match self.coder.get_wrapped().encode(message) {
@@ -792,7 +798,7 @@ fn handle_input<T>(mut data: HandlerData<T>, user_data: &mut T) -> HandlerData<T
                         let _res = unsafe {
                             libc::read(
                                 poll_fds[0].fd,
-                                mem::transmute(&mut do_input),
+                                std::ptr::addr_of_mut!(do_input) as *mut libc::c_void,
                                 mem::size_of::<bool>() as libc::size_t,
                             )
                         };
@@ -824,46 +830,32 @@ fn handle_input<T>(mut data: HandlerData<T>, user_data: &mut T) -> HandlerData<T
             let mut ev = match seq_input.event_input() {
                 Ok(ev) => ev,
                 Err(ref e) if e.errno() == libc::ENOSPC => {
-                    let _ = writeln!(
-                        stderr(),
-                        "\nError in handle_input: ALSA MIDI input buffer overrun!\n"
-                    );
+                    error!("Error in handle_input: ALSA MIDI input buffer overrun!");
                     continue;
                 }
                 Err(ref e) if e.errno() == libc::EAGAIN => {
-                    let _ = writeln!(
-                        stderr(),
-                        "\nError in handle_input: no input event from ALSA MIDI input buffer!\n"
-                    );
+                    error!("Error in handle_input: no input event from ALSA MIDI input buffer!");
                     continue;
                 }
                 Err(ref e) => {
-                    let _ = writeln!(
-                        stderr(),
-                        "\nError in handle_input: unknown ALSA MIDI input error ({})!\n",
+                    error!(
+                        "Error in handle_input: unknown ALSA MIDI input error ({})!",
                         e
                     );
-                    //perror("System reports");
                     continue;
                 }
             };
 
             let do_decode = match ev.get_type() {
                 EventType::PortSubscribed => {
-                    if cfg!(debug) {
-                        println!("Notice from handle_input: ALSA port connection made!")
-                    };
+                    debug!("Notice from handle_input: ALSA port connection made!");
                     false
                 }
                 EventType::PortUnsubscribed => {
-                    if cfg!(debug) {
-                        let _ = writeln!(
-                            stderr(),
-                            "Notice from handle_input: ALSA port connection has closed!"
-                        );
+                    if log_enabled!(Level::Debug) {
+                        debug!("Notice from handle_input: ALSA port connection has closed!");
                         let connect = ev.get_data::<Connect>().unwrap();
-                        let _ = writeln!(
-                            stderr(),
+                        debug!(
                             "sender = {}:{}, dest = {}:{}",
                             connect.sender.client,
                             connect.sender.port,
@@ -909,7 +901,7 @@ fn handle_input<T>(mut data: HandlerData<T>, user_data: &mut T) -> HandlerData<T
                 }
             }
 
-            if message.bytes.len() == 0 || continue_sysex {
+            if message.bytes.is_empty() || continue_sysex {
                 continue;
             }
 

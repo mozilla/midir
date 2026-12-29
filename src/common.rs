@@ -93,7 +93,7 @@ impl MidiInput {
     }
 
     /// Get a MIDI input port by its unique identifier.
-    pub fn find_port_by_id(&self, id: String) -> Option<MidiInputPort> {
+    pub fn find_port_by_id(&self, id: &str) -> Option<MidiInputPort> {
         self.ports().into_iter().find(|port| port.id() == id)
     }
 
@@ -159,7 +159,7 @@ impl MidiIO for MidiInput {
 }
 
 #[cfg(unix)]
-impl<T: Send> crate::os::unix::VirtualInput<T> for MidiInput {
+impl<T: Send> crate::ext::VirtualInput<T> for MidiInput {
     fn create_virtual<F>(
         self,
         port_name: &str,
@@ -257,7 +257,7 @@ impl MidiOutput {
     }
 
     /// Get a MIDI output port by its unique identifier.
-    pub fn find_port_by_id(&self, id: String) -> Option<MidiOutputPort> {
+    pub fn find_port_by_id(&self, id: &str) -> Option<MidiOutputPort> {
         self.ports().into_iter().find(|port| port.id() == id)
     }
 
@@ -307,7 +307,7 @@ impl MidiIO for MidiOutput {
 }
 
 #[cfg(unix)]
-impl crate::os::unix::VirtualOutput for MidiOutput {
+impl crate::ext::VirtualOutput for MidiOutput {
     fn create_virtual(
         self,
         port_name: &str,

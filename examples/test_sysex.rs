@@ -1,4 +1,5 @@
 fn main() {
+    env_logger::init();
     match example::run() {
         Ok(_) => (),
         Err(err) => println!("Error: {}", err),
@@ -12,7 +13,7 @@ mod example {
     use std::thread::sleep;
     use std::time::Duration;
 
-    use midir::os::unix::VirtualInput;
+    use midir::ext::VirtualInput;
     use midir::{Ignore, MidiInput, MidiOutput};
 
     const LARGE_SYSEX_SIZE: usize = 5572; // This is the maximum that worked for me
@@ -82,6 +83,7 @@ mod example {
 mod example {
     use std::error::Error;
     pub fn run() -> Result<(), Box<dyn Error>> {
+        println!("Example not supported on this platform.");
         Ok(())
     }
 }
