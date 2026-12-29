@@ -2,6 +2,26 @@
 
 All major changes to this project will be documented in this file.
 
+## [0.11.2] 2026-11-25
+- Add a Windows MIDI Services Preview backend (winmidi2 feature) ([#211](https://github.com/Boddlnagg/midir/pull/211) - thanks @Psychlist1972)
+- android: Update jni deps and API calls ([#212](https://github.com/Boddlnagg/midir/pull/212) - thanks @msub2)
+- Deprecate `os::unix`, introduce module `ext` instead ([#214](https://github.com/Boddlnagg/midir/pull/214))
+
+
+## [0.11.1] 2026-10-10
+- Allow alsa 0.12 (bump upper bound to <0.13) ([#199](https://github.com/Boddlnagg/midir/issues/199) - thanks @gulbrand)
+- fix(android): stop re-delivering the last message when receive() returns 0 ([#200](https://github.com/Boddlnagg/midir/issues/200) - thanks @Guillaume-Fortin)
+- Stop the CoreMIDI input handler reading past a truncated packet ([#206](https://github.com/Boddlnagg/midir/issues/206) - thanks @semnil)
+- winmm: return InvalidPort from port_name() for disconnected ports ([#204](https://github.com/Boddlnagg/midir/issues/204) - thanks @yottanami)
+- Fixes for WinMM and WinRT backend suggested by Microsoft's review ([#207](https://github.com/Boddlnagg/midir/issues/207)/[#208](https://github.com/Boddlnagg/midir/issues/208) - thanks @Psychlist1972)
+
+## [0.11.0] 2026-04-18
+- Add Android platform support ([#174](https://github.com/Boddlnagg/midir/issues/174) - thanks @mlm-games)
+- `find_port_by_id` now takes a `&str` instead of a `String` ([#180](https://github.com/Boddlnagg/midir/issues/180))
+- Cut off terminating zero for WinMM port ID ([#179](https://github.com/Boddlnagg/midir/issues/179))
+- Various dependency upgrades
+- Fix Clippy findings, apply rustfmt, migrate CI from Azure Pipelines to GitHub Actions
+
 ## [0.10.3] 2025-10-27
 - Fix UB in WinMM backend ([#137](https://github.com/Boddlnagg/midir/issues/137) - thanks @barafael)
 - Fix file descriptor leak in ALSA backend ([#175](https://github.com/Boddlnagg/midir/pull/175) - thanks @abique)

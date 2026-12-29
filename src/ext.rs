@@ -1,6 +1,24 @@
+//! This module contains functionality that's only available for
+//! a subset of backends/platforms.
+
 use crate::{ConnectError, MidiInputConnection, MidiOutputConnection};
 
-// TODO: maybe move to module `virtual` instead of `os::unix`?
+#[cfg(any(
+    all(
+        not(feature = "jack"),
+        any(target_os = "linux", target_os = "macos", target_os = "ios")
+    ),
+    all(windows, feature = "winrt")
+))]
+mod watch;
+#[cfg(any(
+    all(
+        not(feature = "jack"),
+        any(target_os = "linux", target_os = "macos", target_os = "ios")
+    ),
+    all(windows, feature = "winrt")
+))]
+pub use watch::*;
 
 /// Trait that is implemented by `MidiInput` on platforms that
 /// support virtual ports (currently every platform but Windows).

@@ -79,6 +79,15 @@ impl MidiInput {
         self.imp.ports_internal()
     }
 
+    /// Like `ports`, but reports enumeration failures on WinRT so callers can
+    /// retain the last good snapshot. Other backends use `ports` unchanged.
+    pub fn try_ports(&self) -> Result<MidiInputPorts, EnumerationError> {
+        #[cfg(all(windows, feature = "winrt"))]
+        return self.imp.try_ports().map_err(|_| EnumerationError);
+        #[cfg(not(all(windows, feature = "winrt")))]
+        Ok(self.ports())
+    }
+
     /// Get the number of available MIDI input ports that *midir* can connect to.
     pub fn port_count(&self) -> usize {
         self.imp.port_count()
@@ -93,7 +102,7 @@ impl MidiInput {
     }
 
     /// Get a MIDI input port by its unique identifier.
-    pub fn find_port_by_id(&self, id: String) -> Option<MidiInputPort> {
+    pub fn find_port_by_id(&self, id: &str) -> Option<MidiInputPort> {
         self.ports().into_iter().find(|port| port.id() == id)
     }
 
@@ -159,7 +168,7 @@ impl MidiIO for MidiInput {
 }
 
 #[cfg(unix)]
-impl<T: Send> crate::os::unix::VirtualInput<T> for MidiInput {
+impl<T: Send> crate::ext::VirtualInput<T> for MidiInput {
     fn create_virtual<F>(
         self,
         port_name: &str,
@@ -243,6 +252,15 @@ impl MidiOutput {
         self.imp.ports_internal()
     }
 
+    /// Like `ports`, but reports enumeration failures on WinRT so callers can
+    /// retain the last good snapshot. Other backends use `ports` unchanged.
+    pub fn try_ports(&self) -> Result<MidiOutputPorts, EnumerationError> {
+        #[cfg(all(windows, feature = "winrt"))]
+        return self.imp.try_ports().map_err(|_| EnumerationError);
+        #[cfg(not(all(windows, feature = "winrt")))]
+        Ok(self.ports())
+    }
+
     /// Get the number of available MIDI output ports that *midir* can connect to.
     pub fn port_count(&self) -> usize {
         self.imp.port_count()
@@ -257,7 +275,7 @@ impl MidiOutput {
     }
 
     /// Get a MIDI output port by its unique identifier.
-    pub fn find_port_by_id(&self, id: String) -> Option<MidiOutputPort> {
+    pub fn find_port_by_id(&self, id: &str) -> Option<MidiOutputPort> {
         self.ports().into_iter().find(|port| port.id() == id)
     }
 
@@ -307,7 +325,7 @@ impl MidiIO for MidiOutput {
 }
 
 #[cfg(unix)]
-impl crate::os::unix::VirtualOutput for MidiOutput {
+impl crate::ext::VirtualOutput for MidiOutput {
     fn create_virtual(
         self,
         port_name: &str,

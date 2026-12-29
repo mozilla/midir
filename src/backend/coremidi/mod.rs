@@ -13,6 +13,15 @@ mod external {
     }
 }
 
+mod watch;
+pub(crate) use watch::PortSubscription;
+
+fn new_client(name: &str) -> Result<Client, InitError> {
+    #[cfg(feature = "coremidi_watch")]
+    watch::prepare();
+    Client::new(name).map_err(|_| InitError)
+}
+
 pub struct MidiInput {
     client: Client,
     ignore_flags: Ignore,
@@ -46,13 +55,10 @@ impl PartialEq for MidiInputPort {
 
 impl MidiInput {
     pub fn new(client_name: &str) -> Result<Self, InitError> {
-        match Client::new(client_name) {
-            Ok(cl) => Ok(MidiInput {
-                client: cl,
-                ignore_flags: Ignore::None,
-            }),
-            Err(_) => Err(InitError),
-        }
+        Ok(MidiInput {
+            client: new_client(client_name)?,
+            ignore_flags: Ignore::None,
+        })
     }
 
     pub(crate) fn ports_internal(&self) -> Vec<crate::common::MidiInputPort> {
@@ -167,6 +173,10 @@ impl MidiInput {
                     } else {
                         size = 1;
                     }
+
+                    // A message whose status byte promises more bytes than the packet
+                    // holds ends at the packet's end instead of reading past it.
+                    let size = size.min(pdata.len().saturating_sub(cur_byte));
 
                     // Copy the MIDI data to our vector.
                     if size > 0 {
@@ -328,10 +338,9 @@ impl PartialEq for MidiOutputPort {
 
 impl MidiOutput {
     pub fn new(client_name: &str) -> Result<Self, InitError> {
-        match Client::new(client_name) {
-            Ok(cl) => Ok(MidiOutput { client: cl }),
-            Err(_) => Err(InitError),
-        }
+        Ok(MidiOutput {
+            client: new_client(client_name)?,
+        })
     }
 
     pub(crate) fn ports_internal(&self) -> Vec<crate::common::MidiOutputPort> {
@@ -422,5 +431,57 @@ impl MidiOutputConnection {
                 .received(&packets)
                 .map_err(|_| SendError::Other("error sending MIDI to virtual destinations")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn received(packets: &PacketList, ignore: Ignore) -> Vec<Vec<u8>> {
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let sink = messages.clone();
+        let mut handler_data = HandlerData {
+            message: MidiMessage::new(),
+            ignore_flags: ignore,
+            continue_sysex: false,
+            callback: Box::new(move |_, bytes: &[u8], _: &mut ()| {
+                sink.lock().unwrap().push(bytes.to_vec())
+            }),
+            user_data: Some(()),
+        };
+        MidiInput::handle_input(packets, &mut handler_data);
+        let out = messages.lock().unwrap().clone();
+        out
+    }
+
+    #[test]
+    fn a_complete_message_is_delivered_whole() {
+        let packets = PacketBuffer::new(1, &[0x90, 0x3C, 0x64]);
+        assert_eq!(
+            received(&packets, Ignore::None),
+            vec![vec![0x90, 0x3C, 0x64]]
+        );
+    }
+
+    #[test]
+    fn a_message_the_packet_cuts_short_is_delivered_up_to_the_packet_end() {
+        let packets = PacketBuffer::new(1, &[0x90, 0x3C]);
+        assert_eq!(received(&packets, Ignore::None), vec![vec![0x90, 0x3C]]);
+
+        let packets = PacketBuffer::new(1, &[0xB0, 0x07, 0x64, 0xB0]);
+        assert_eq!(
+            received(&packets, Ignore::None),
+            vec![vec![0xB0, 0x07, 0x64], vec![0xB0]]
+        );
+    }
+
+    #[test]
+    fn an_ignored_time_code_at_the_packet_end_reads_nothing_past_it() {
+        let packets = PacketBuffer::new(1, &[0x90, 0x3C, 0x64, 0xF1]);
+        assert_eq!(
+            received(&packets, Ignore::Time),
+            vec![vec![0x90, 0x3C, 0x64]]
+        );
     }
 }
